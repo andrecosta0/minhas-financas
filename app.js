@@ -2,7 +2,7 @@
 /* Minhas Finanças: controle financeiro pessoal que roda no navegador.
    Todos os dados ficam guardados no próprio aparelho (localStorage). */
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const STORE_KEY = 'financas.v1';
 
 // ---------- Categorias padrão ----------
@@ -24,7 +24,7 @@ const DEFAULT_CATEGORIES = {
   income: [
     { id: 'salario', name: 'Salário', emoji: '💼', color: '#16a34a' },
     { id: 'freela', name: 'Freela/Extra', emoji: '🧑‍💻', color: '#0d9488' },
-    { id: 'rendimentos', name: 'Rendimentos', emoji: '📈', color: '#2563eb' },
+    { id: 'rendimentos', name: 'Dividendos/Rendimentos', emoji: '📈', color: '#2563eb' },
     { id: 'vendas', name: 'Vendas', emoji: '🏷️', color: '#7c3aed' },
     { id: 'presente', name: 'Presente', emoji: '🎁', color: '#db2777' },
     { id: 'outros-r', name: 'Outros', emoji: '💰', color: '#64748b' }
@@ -49,8 +49,13 @@ function emptyState() {
     version: 1,
     transactions: [],
     investments: [],
-    categories: JSON.parse(JSON.stringify(DEFAULT_CATEGORIES))
+    categories: JSON.parse(JSON.stringify(DEFAULT_CATEGORIES)),
+    goal: defaultGoal()
   };
+}
+
+function defaultGoal() {
+  return { enabled: true, min: 30, max: 35, categories: ['salario', 'rendimentos'] };
 }
 
 function loadState() {
@@ -72,12 +77,16 @@ function normalizeState(s) {
     updatedAt: s.updatedAt || null,
     transactions: Array.isArray(s.transactions) ? s.transactions : [],
     investments: Array.isArray(s.investments) ? s.investments : [],
+    goal: s.goal && typeof s.goal === 'object' ? { ...defaultGoal(), ...s.goal } : defaultGoal(),
     categories: {
       expense: (s.categories && Array.isArray(s.categories.expense) && s.categories.expense.length) ? s.categories.expense : base.categories.expense,
       income: (s.categories && Array.isArray(s.categories.income) && s.categories.income.length) ? s.categories.income : base.categories.income
     }
   };
 }
+
+// Renomeia "Rendimentos" para deixar claro que inclui dividendos
+for (const c of state.categories.income) if (c.id === 'rendimentos' && c.name === 'Rendimentos') c.name = 'Dividendos/Rendimentos';
 
 function save() {
   state.updatedAt = new Date().toISOString();
@@ -181,6 +190,55 @@ function expenseByCategory(key) {
     .sort((a, b) => b.total - a.total);
 }
 
+function contributionsIn(prefix) {
+  let total = 0;
+  for (const i of state.investments) for (const c of (i.contributions || [])) if (c.date.startsWith(prefix)) total += c.amount;
+  return Math.round(total * 100) / 100;
+}
+
+function goalBaseIn(prefix) {
+  const cats = state.goal.categories || [];
+  return state.transactions
+    .filter((t) => t.type === 'income' && t.date.startsWith(prefix) && cats.includes(t.category))
+    .reduce((s, t) => s + t.amount, 0);
+}
+
+const pctBR = (n) => n.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+function renderGoalCard() {
+  const g = state.goal;
+  if (!g || !g.enabled) return '';
+  const base = goalBaseIn(ui.month);
+  const done = contributionsIn(ui.month);
+  const minV = base * g.min / 100, maxV = base * g.max / 100;
+  const pct = base > 0 ? done / base * 100 : 0;
+  const catNames = (g.categories || []).map((id) => findCategory('income', id).name).join(' + ') || 'nenhuma receita';
+  let status;
+  if (base <= 0) status = `Lance seu <b>${esc(catNames)}</b> do mês como <b>Receita</b> para calcular a meta.`;
+  else if (done >= maxV) status = `🎉 Meta máxima batida! Você investiu <b>${pctBR(pct)}%</b>.`;
+  else if (done >= minV) status = `✅ Meta atingida: <b>${pctBR(pct)}%</b>. Faltam ${fmt(maxV - done)} para os ${g.max}%.`;
+  else status = `Faltam <b>${fmt(minV - done)}</b> para chegar aos ${g.min}%.`;
+  const fill = maxV > 0 ? Math.min(done / maxV * 100, 100) : 0;
+  const mark = g.max > 0 ? g.min / g.max * 100 : 0;
+  const color = done >= minV && base > 0 ? 'var(--income)' : 'var(--invest)';
+  // acumulado do ano
+  const year = ui.month.slice(0, 4);
+  const yBase = goalBaseIn(year), yDone = contributionsIn(year);
+  return `
+    <section class="card">
+      <h2>🎯 Meta de investimento (${g.min}–${g.max}%)</h2>
+      <div class="stat-row"><span class="v inv">${fmt(done)}</span><span class="muted">investido no mês</span></div>
+      <div class="hint">Meta do mês: <b>${fmt(minV)}</b> a <b>${fmt(maxV)}</b></div>
+      <div class="bar" style="position:relative;height:12px;margin:10px 0 6px;overflow:visible">
+        <span style="width:${fill.toFixed(1)}%;background:${color}"></span>
+        <i style="position:absolute;left:${mark.toFixed(1)}%;top:-3px;bottom:-3px;width:2px;background:var(--text);opacity:.5"></i>
+      </div>
+      <div class="hint">${status}</div>
+      <div class="hint" style="margin-top:4px">Base do mês: ${fmt(base)} (${esc(catNames)}).${yBase > 0 ? ` No ano: <b>${pctBR(yDone / yBase * 100)}%</b> investido (${fmt(yDone)}).` : ''}</div>
+      <button class="btn secondary" type="button" data-action="add-contrib" style="margin-top:10px;padding:10px">➕ Registrar aporte</button>
+    </section>`;
+}
+
 function investmentTotals() {
   let balance = 0, invested = 0;
   for (const i of state.investments) {
@@ -246,6 +304,8 @@ function renderHome() {
         <div><small>Gastos</small><strong>${fmt(tot.expense)}</strong></div>
       </div>
     </section>
+
+    ${renderGoalCard()}
 
     ${(() => {
       const end = shiftMonth(ui.month, 1) + '-01';
@@ -397,6 +457,8 @@ function renderInvestments() {
 
     ${typeSlices.length && inv.balance > 0 ? `<section class="card"><h2>Distribuição</h2>${renderDonut(typeSlices, inv.balance)}</section>` : ''}
 
+    <button class="btn" type="button" data-action="add-contrib" style="margin:0 0 12px">➕ Registrar aporte</button>
+
     <section class="card">
       <h2>Meus investimentos</h2>
       ${list.length ? `<ul class="list">${list.map((i) => {
@@ -455,6 +517,12 @@ function renderSettings() {
       <button class="settings-item" data-action="export-csv"><span>📊 Exportar lançamentos para planilha (.csv)</span><span class="chev">›</span></button>
       <input type="file" id="import-file" accept="application/json,.json" hidden>
       <input type="file" id="merge-file" accept="application/json,.json" hidden>
+    </section>
+
+    <section class="card">
+      <h2>🎯 Meta de investimento</h2>
+      <div class="hint">${state.goal.enabled ? `Investir de <b>${state.goal.min}% a ${state.goal.max}%</b> de ${esc((state.goal.categories || []).map((id) => findCategory('income', id).name).join(' + ') || '—')}.` : 'Desligada.'}</div>
+      <button class="settings-item" data-action="goal-setup"><span>⚙️ Ajustar meta</span><span class="chev">›</span></button>
     </section>
 
     <section class="card">
@@ -679,11 +747,20 @@ function openInvForm(existing) {
       <div class="field">
         <label for="i-add">Fez um novo aporte? (opcional)</label>
         <input id="i-add" inputmode="decimal" placeholder="Valor a somar no aplicado e no saldo">
-      </div>` : ''}
+      </div>` : `
+      <label class="hint" style="display:flex;gap:8px;align-items:center;margin-bottom:10px">
+        <input type="checkbox" id="i-new-contrib" style="width:20px;height:20px"> O valor aplicado foi investido este mês (conta na meta)
+      </label>`}
       <button class="btn" type="submit">Salvar</button>
       ${existing ? `<button class="btn danger" type="button" id="inv-delete">Excluir investimento</button>` : ''}
       <button class="btn secondary" type="button" data-close>Cancelar</button>
     </form>
+    ${(i.contributions || []).length ? `
+      <h3 style="margin-top:18px;font-size:16px">Aportes</h3>
+      <ul class="list">${[...i.contributions].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 12).map((c) => `
+        <li class="item"><div class="main"><div class="sub">${shortDate(c.date)}/${c.date.slice(2, 4)}</div></div>
+        <div class="amt pos">+ ${fmt(c.amount)}</div>
+        <button type="button" class="icon-btn" data-del-contrib="${esc(c.id)}" aria-label="Excluir aporte" style="font-size:16px">✕</button></li>`).join('')}</ul>` : ''}
     ${hist.length ? `
       <h3 style="margin-top:18px;font-size:16px">Histórico do saldo</h3>
       <ul class="list">${hist.map((h) => `<li class="item"><div class="main"><div class="sub">${shortDate(h.date)}/${h.date.slice(2, 4)}</div></div><div class="amt">${fmt(h.balance)}</div></li>`).join('')}</ul>` : ''}
@@ -706,7 +783,12 @@ function openInvForm(existing) {
       if (history.length && history[history.length - 1].date === today) history.pop();
       history.push({ date: today, balance });
     }
+    const contributions = [...(i.contributions || [])];
+    if (add > 0) contributions.push({ id: uid(), date: today, amount: add });
+    if (!existing && $('#i-new-contrib').checked && invested > 0) contributions.push({ id: uid(), date: today, amount: Math.round(invested * 100) / 100 });
     const record = {
+      ...(existing || {}),
+      contributions,
       id: existing ? existing.id : uid(),
       name, kind: $('#i-kind').value,
       invested: Math.round(invested * 100) / 100,
@@ -720,6 +802,15 @@ function openInvForm(existing) {
     save(); closeSheet(); render();
     toast(existing ? 'Investimento atualizado' : 'Investimento adicionado');
   });
+  $$('#sheet [data-del-contrib]').forEach((b) => b.addEventListener('click', () => {
+    const inv = state.investments.find((x) => x.id === existing.id);
+    const c = (inv.contributions || []).find((x) => x.id === b.dataset.delContrib);
+    if (!c || !confirm(`Excluir o aporte de ${fmt(c.amount)}? O valor sai também do aplicado e do saldo.`)) return;
+    inv.contributions = inv.contributions.filter((x) => x.id !== c.id);
+    inv.invested = Math.max(0, Math.round((inv.invested - c.amount) * 100) / 100);
+    inv.balance = Math.max(0, Math.round((inv.balance - c.amount) * 100) / 100);
+    save(); render(); openInvForm(inv); toast('Aporte excluído');
+  }));
   if (existing) {
     $('#inv-delete').addEventListener('click', () => {
       if (!confirm('Excluir este investimento?')) return;
@@ -727,6 +818,90 @@ function openInvForm(existing) {
       save(); closeSheet(); render(); toast('Investimento excluído');
     });
   }
+}
+
+function openContribForm() {
+  if (!state.investments.length) {
+    toast('Cadastre primeiro onde você investe');
+    openInvForm(null);
+    return;
+  }
+  const g = state.goal;
+  const base = goalBaseIn(ui.month), done = contributionsIn(ui.month);
+  const missing = Math.max(0, base * g.min / 100 - done);
+  const list = [...state.investments].sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+  openSheet(`
+    <h3>Registrar aporte</h3>
+    ${g.enabled && missing > 0 ? `<p class="hint" style="margin-top:0">Para bater ${g.min}% este mês faltam <b>${fmt(missing)}</b>.</p>` : ''}
+    <form id="contrib-form" autocomplete="off">
+      <div class="field">
+        <label for="c-amount">Valor investido (R$)</label>
+        <input id="c-amount" class="amount" inputmode="decimal" placeholder="0,00" value="${missing > 0 ? esc(moneyInputValue(missing)) : ''}" required>
+      </div>
+      <div class="field">
+        <label for="c-inv">Onde</label>
+        <select id="c-inv">${list.map((i) => `<option value="${esc(i.id)}">${esc(i.name)}</option>`).join('')}</select>
+      </div>
+      <div class="field">
+        <label for="c-date">Data</label>
+        <input id="c-date" type="date" value="${todayISO()}" required>
+      </div>
+      <button class="btn" type="submit">Salvar aporte</button>
+      <button class="btn secondary" type="button" data-close>Cancelar</button>
+    </form>
+  `);
+  $('#contrib-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const amount = parseMoney($('#c-amount').value);
+    const date = $('#c-date').value;
+    if (!(amount > 0)) { toast('Informe o valor'); return; }
+    if (!date) { toast('Informe a data'); return; }
+    const inv = state.investments.find((x) => x.id === $('#c-inv').value);
+    inv.contributions = [...(inv.contributions || []), { id: uid(), date, amount }];
+    inv.invested = Math.round(((inv.invested || 0) + amount) * 100) / 100;
+    inv.balance = Math.round(((inv.balance || 0) + amount) * 100) / 100;
+    inv.history = [...(inv.history || []), { date: todayISO(), balance: inv.balance }];
+    inv.updatedAt = todayISO();
+    save(); closeSheet(); ui.month = date.slice(0, 7); render();
+    toast('Aporte registrado');
+  });
+}
+
+function openGoalForm() {
+  const g = state.goal;
+  openSheet(`
+    <h3>Meta de investimento</h3>
+    <p class="hint" style="margin-top:0">Quanto das suas receitas você quer investir por mês. A meta é calculada sobre as receitas marcadas abaixo, e os aportes que você registra contam como investido.</p>
+    <form id="goal-form">
+      <label class="hint" style="display:flex;gap:8px;align-items:center;margin-bottom:12px">
+        <input type="checkbox" id="g-enabled" ${g.enabled ? 'checked' : ''} style="width:20px;height:20px"> Mostrar a meta na tela inicial
+      </label>
+      <div class="field-row">
+        <div class="field"><label for="g-min">Mínimo (%)</label><input id="g-min" inputmode="decimal" value="${g.min}"></div>
+        <div class="field"><label for="g-max">Ideal (%)</label><input id="g-max" inputmode="decimal" value="${g.max}"></div>
+      </div>
+      <div class="field">
+        <label>Calcular sobre</label>
+        ${state.categories.income.map((c) => `
+          <label class="hint" style="display:flex;gap:8px;align-items:center;padding:4px 0">
+            <input type="checkbox" name="g-cat" value="${esc(c.id)}" ${(g.categories || []).includes(c.id) ? 'checked' : ''} style="width:20px;height:20px"> ${c.emoji} ${esc(c.name)}
+          </label>`).join('')}
+      </div>
+      <button class="btn" type="submit">Salvar meta</button>
+      <button class="btn secondary" type="button" data-close>Cancelar</button>
+    </form>
+  `);
+  $('#goal-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    let min = parseMoney($('#g-min').value), max = parseMoney($('#g-max').value);
+    if (!(min >= 0 && min <= 100) || !(max >= 0 && max <= 100)) { toast('Use porcentagens entre 0 e 100'); return; }
+    if (max < min) [min, max] = [max, min];
+    state.goal = {
+      enabled: $('#g-enabled').checked, min, max,
+      categories: $$('#sheet input[name=g-cat]:checked').map((x) => x.value)
+    };
+    save(); closeSheet(); render(); toast('Meta salva');
+  });
 }
 
 function openCategoryForm() {
@@ -1098,6 +1273,8 @@ document.addEventListener('click', (e) => {
   else if (action === 'import-json') $('#import-file').click();
   else if (action === 'import-merge') $('#merge-file').click();
   else if (action === 'add-category') openCategoryForm();
+  else if (action === 'add-contrib') openContribForm();
+  else if (action === 'goal-setup') openGoalForm();
   else if (action === 'sync-setup') openSyncForm();
   else if (action === 'sync-now') syncNow();
   else if (action === 'reset') {
