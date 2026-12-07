@@ -2,7 +2,7 @@
 /* Minhas Finanças: controle financeiro pessoal que roda no navegador.
    Todos os dados ficam guardados no próprio aparelho (localStorage). */
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const STORE_KEY = 'financas.v1';
 
 // ---------- Categorias padrão ----------
@@ -246,6 +246,17 @@ function renderHome() {
         <div><small>Gastos</small><strong>${fmt(tot.expense)}</strong></div>
       </div>
     </section>
+
+    ${(() => {
+      const end = shiftMonth(ui.month, 1) + '-01';
+      const future = state.transactions.filter((t) => t.groupId && t.date >= end);
+      if (!future.length) return '';
+      const next = future.filter((t) => t.date.slice(0, 7) === shiftMonth(ui.month, 1)).reduce((s, t) => s + t.amount, 0);
+      const total = future.reduce((s, t) => s + t.amount, 0);
+      return `<section class="card"><h2>💳 Parcelas a vencer</h2>
+        <div class="stat-row"><span class="v neg">${fmt(total)}</span><span class="muted">${future.length} parcela(s)</span></div>
+        <div class="hint">Próximo mês: <b>${fmt(next)}</b> já comprometidos no cartão.</div></section>`;
+    })()}
 
     <section class="card">
       <h2>Patrimônio investido</h2>
@@ -518,6 +529,13 @@ function openTxForm(existing, presetType) {
             <select id="f-pay">${PAYMENT_METHODS.map((p) => `<option ${p === t.payment ? 'selected' : ''}>${p}</option>`).join('')}</select>
           </div>` : ''}
         </div>
+        ${type === 'expense' && !existing ? `
+        <div class="field" id="inst-field" ${t.payment === 'Crédito' ? '' : 'hidden'}>
+          <label for="f-inst">Parcelas</label>
+          <select id="f-inst">${Array.from({ length: 24 }, (_, i) => i + 1).map((n) => `<option value="${n}" ${n === (t.installments || 1) ? 'selected' : ''}>${n === 1 ? 'À vista (1x)' : n + 'x'}</option>`).join('')}</select>
+          <div class="hint" id="inst-hint" style="margin-top:6px"></div>
+        </div>` : ''}
+        ${existing && existing.installmentOf ? `<p class="hint">Parcela ${existing.installment} de ${existing.installmentOf} de uma compra parcelada.</p>` : ''}
         <button class="btn" type="submit">Salvar</button>
         ${existing ? `<button class="btn danger" type="button" id="tx-delete">Excluir lançamento</button>` : ''}
         <button class="btn secondary" type="button" data-close>Cancelar</button>
@@ -530,7 +548,26 @@ function openTxForm(existing, presetType) {
       t.description = $('#f-desc').value;
       t.date = $('#f-date').value;
       if ($('#f-pay')) t.payment = $('#f-pay').value;
+      t.installments = $('#f-inst') && t.payment === 'Crédito' ? parseInt($('#f-inst').value, 10) : 1;
     };
+
+    // Mostra o campo de parcelas só para pagamento no crédito
+    const updateInst = () => {
+      const f = $('#inst-field');
+      if (!f) return;
+      f.hidden = $('#f-pay').value !== 'Crédito';
+      const n = parseInt($('#f-inst').value, 10);
+      const total = parseMoney($('#f-amount').value);
+      $('#inst-hint').innerHTML = n > 1
+        ? (total > 0 ? `Informe o <b>valor total</b> da compra. Ficam <b>${n}x de ${fmt(Math.floor(total / n * 100) / 100)}</b>, uma em cada mês a partir da data escolhida.` : 'Informe o <b>valor total</b> da compra. O app divide e lança uma parcela por mês.')
+        : '';
+    };
+    if ($('#inst-field')) {
+      $('#f-pay').addEventListener('change', updateInst);
+      $('#f-inst').addEventListener('change', updateInst);
+      $('#f-amount').addEventListener('input', updateInst);
+      updateInst();
+    }
 
     $$('#sheet .seg button').forEach((b) => b.addEventListener('click', () => {
       keep();
@@ -548,7 +585,31 @@ function openTxForm(existing, presetType) {
       if (!(amount > 0)) { toast('Informe um valor maior que zero'); $('#f-amount').focus(); return; }
       if (!category) { toast('Escolha uma categoria'); return; }
       if (!t.date) { toast('Informe a data'); return; }
+      const n = !existing && type === 'expense' ? (t.installments || 1) : 1;
+      if (n > 1) {
+        const cents = Math.round(amount * 100);
+        const base = Math.floor(cents / n);
+        const groupId = uid();
+        const desc = (t.description || '').trim() || findCategory('expense', category).name;
+        const [y, m, d] = t.date.split('-').map(Number);
+        for (let i = 0; i < n; i++) {
+          const last = new Date(y, m - 1 + i + 1, 0).getDate();
+          const dt = new Date(y, m - 1 + i, Math.min(d, last));
+          state.transactions.push({
+            id: uid() + i, type, category, payment: t.payment,
+            amount: (i === n - 1 ? cents - base * (n - 1) : base) / 100,
+            description: `${desc} (${i + 1}/${n})`,
+            date: dt.getFullYear() + '-' + pad(dt.getMonth() + 1) + '-' + pad(dt.getDate()),
+            groupId, installment: i + 1, installmentOf: n, totalAmount: amount,
+            createdAt: new Date().toISOString()
+          });
+        }
+        save(); closeSheet(); ui.month = t.date.slice(0, 7); render();
+        toast(`Compra lançada em ${n} parcelas`);
+        return;
+      }
       const record = {
+        ...(existing || {}),
         id: existing ? existing.id : uid(),
         type,
         amount,
@@ -571,6 +632,14 @@ function openTxForm(existing, presetType) {
     });
     if (existing) {
       $('#tx-delete').addEventListener('click', () => {
+        if (existing.groupId) {
+          const others = state.transactions.filter((x) => x.groupId === existing.groupId).length;
+          if (others > 1 && confirm(`Esta é uma compra parcelada. Excluir TODAS as ${others} parcelas?\n\nOK = todas as parcelas\nCancelar = escolher só esta`)) {
+            state.transactions = state.transactions.filter((x) => x.groupId !== existing.groupId);
+            save(); closeSheet(); render(); toast('Parcelas excluídas');
+            return;
+          }
+        }
         if (!confirm('Excluir este lançamento?')) return;
         state.transactions = state.transactions.filter((x) => x.id !== existing.id);
         save(); closeSheet(); render(); toast('Lançamento excluído');

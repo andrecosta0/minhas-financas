@@ -5,6 +5,7 @@ App simples de controle financeiro pessoal que roda no navegador do celular e po
 ## O que ele faz
 
 - **Lançamentos:** registre gastos e receitas com valor, onde/descrição, categoria, data e forma de pagamento.
+- **Compras parceladas:** no crédito, informe o valor total e o número de parcelas; o app lança uma parcela por mês e mostra quanto já está comprometido nos próximos meses.
 - **Visão geral do mês:** receitas, gastos, saldo, gráfico de para onde foi o dinheiro, média diária e comparação com o mês anterior.
 - **Investimentos:** cadastre cada aplicação (CDB, Tesouro, ações...) com valor aplicado e saldo atual; veja o total, o rendimento e a distribuição.
 - **Backup automático** num repositório **privado** do seu GitHub (opcional), além de backup manual em arquivo e exportação para planilha (.csv).
