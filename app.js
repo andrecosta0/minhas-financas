@@ -2,7 +2,7 @@
 /* Minhas Finanças: controle financeiro pessoal que roda no navegador.
    Todos os dados ficam guardados no próprio aparelho (localStorage). */
 
-const APP_VERSION = '1.0.1';
+const APP_VERSION = '1.1.0';
 const STORE_KEY = 'financas.v1';
 
 // ---------- Categorias padrão ----------
@@ -439,9 +439,11 @@ function renderSettings() {
       <h2>Backup manual em arquivo</h2>
       <p class="hint" style="margin-top:0">Gera um arquivo que você pode salvar no iCloud Drive como cópia extra.</p>
       <button class="settings-item" data-action="export-json"><span>💾 Fazer backup (arquivo .json)</span><span class="chev">›</span></button>
-      <button class="settings-item" data-action="import-json"><span>📥 Restaurar backup</span><span class="chev">›</span></button>
+      <button class="settings-item" data-action="import-merge"><span>➕ Importar lançamentos (soma aos atuais)</span><span class="chev">›</span></button>
+      <button class="settings-item" data-action="import-json"><span>📥 Restaurar backup (substitui tudo)</span><span class="chev">›</span></button>
       <button class="settings-item" data-action="export-csv"><span>📊 Exportar lançamentos para planilha (.csv)</span><span class="chev">›</span></button>
       <input type="file" id="import-file" accept="application/json,.json" hidden>
+      <input type="file" id="merge-file" accept="application/json,.json" hidden>
     </section>
 
     <section class="card">
@@ -958,6 +960,47 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('online', () => syncNow({ quiet: true }));
 
+// Soma lançamentos de um arquivo aos atuais, sem duplicar
+function mergeJSON(file) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const data = JSON.parse(reader.result);
+      const incoming = Array.isArray(data) ? data : data.transactions;
+      if (!Array.isArray(incoming)) throw new Error('formato');
+      // categorias novas que venham no arquivo
+      for (const type of ['expense', 'income']) {
+        const extra = data.categories && Array.isArray(data.categories[type]) ? data.categories[type] : [];
+        for (const c of extra) if (c && c.id && !state.categories[type].some((x) => x.id === c.id)) state.categories[type].push(c);
+      }
+      const key = (t) => [t.type, t.date, Number(t.amount).toFixed(2), (t.description || '').toLowerCase()].join('|');
+      const ids = new Set(state.transactions.map((t) => t.id));
+      const keys = new Set(state.transactions.map(key));
+      let added = 0, skipped = 0;
+      for (const t of incoming) {
+        const amount = parseMoney(t.amount);
+        if (!t || !(amount > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(t.date || '') || !['expense', 'income'].includes(t.type)) { skipped++; continue; }
+        const rec = {
+          id: t.id && !ids.has(t.id) ? String(t.id) : uid(),
+          type: t.type, amount, date: t.date,
+          description: String(t.description || '').slice(0, 80),
+          category: state.categories[t.type].some((c) => c.id === t.category) ? t.category : (t.type === 'expense' ? 'outros-g' : 'outros-r'),
+          payment: t.type === 'expense' ? (t.payment || undefined) : undefined,
+          createdAt: new Date().toISOString()
+        };
+        if (keys.has(key(rec))) { skipped++; continue; }
+        state.transactions.push(rec); ids.add(rec.id); keys.add(key(rec)); added++;
+      }
+      if (!confirm(`Adicionar ${added} lançamento(s)?` + (skipped ? ` (${skipped} ignorado(s) por já existirem ou estarem incompletos)` : ''))) { state = loadState(); return; }
+      save(); render(); toast(`${added} lançamento(s) importado(s)`);
+    } catch (e) {
+      state = loadState();
+      alert('Não consegui ler este arquivo de lançamentos.');
+    }
+  };
+  reader.readAsText(file);
+}
+
 // ---------- Eventos ----------
 document.addEventListener('click', (e) => {
   const el = e.target.closest('button, [data-tx], [data-inv], [data-cat-filter], #sheet-backdrop');
@@ -984,6 +1027,7 @@ document.addEventListener('click', (e) => {
   if (action === 'export-json') exportJSON();
   else if (action === 'export-csv') exportCSV();
   else if (action === 'import-json') $('#import-file').click();
+  else if (action === 'import-merge') $('#merge-file').click();
   else if (action === 'add-category') openCategoryForm();
   else if (action === 'sync-setup') openSyncForm();
   else if (action === 'sync-now') syncNow();
@@ -995,6 +1039,10 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('change', (e) => {
+  if (e.target.id === 'merge-file' && e.target.files[0]) {
+    mergeJSON(e.target.files[0]);
+    e.target.value = '';
+  }
   if (e.target.id === 'import-file' && e.target.files[0]) {
     importJSON(e.target.files[0]);
     e.target.value = '';
