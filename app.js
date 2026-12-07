@@ -2,7 +2,7 @@
 /* Minhas Finanças: controle financeiro pessoal que roda no navegador.
    Todos os dados ficam guardados no próprio aparelho (localStorage). */
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.0.1';
 const STORE_KEY = 'financas.v1';
 
 // ---------- Categorias padrão ----------
@@ -776,7 +776,6 @@ async function gh(path, opts = {}) {
     headers: {
       Accept: 'application/vnd.github+json',
       Authorization: 'Bearer ' + sync.token,
-      'X-GitHub-Api-Version': '2022-11-28',
       ...(opts.body ? { 'Content-Type': 'application/json' } : {})
     },
     cache: 'no-store'
@@ -888,10 +887,11 @@ function openSyncForm() {
     </details>
     <form id="sync-form" autocomplete="off">
       <div class="field-row">
-        <div class="field"><label for="s-owner">Seu usuário GitHub</label><input id="s-owner" value="${esc(sync.owner || '')}" autocapitalize="off" required></div>
-        <div class="field"><label for="s-repo">Repositório</label><input id="s-repo" value="${esc(sync.repo || 'financas-dados')}" autocapitalize="off" required></div>
+        <div class="field"><label for="s-owner">Seu usuário GitHub</label><input id="s-owner" value="${esc(sync.owner || '')}" autocapitalize="off" autocorrect="off" spellcheck="false" required></div>
+        <div class="field"><label for="s-repo">Repositório</label><input id="s-repo" value="${esc(sync.repo || 'financas-dados')}" autocapitalize="off" autocorrect="off" spellcheck="false" required></div>
       </div>
-      <div class="field"><label for="s-token">Chave de acesso (token)</label><input id="s-token" type="password" value="${esc(sync.token || '')}" placeholder="github_pat_..." autocapitalize="off" required></div>
+      <div class="field"><label for="s-token">Chave de acesso (token)</label><input id="s-token" type="password" value="${esc(sync.token || '')}" placeholder="github_pat_..." autocapitalize="off" autocorrect="off" spellcheck="false" required></div>
+      <div class="hint neg" id="sync-error" hidden style="margin-bottom:8px"></div>
       <button class="btn" type="submit">Conectar e fazer backup</button>
       ${syncEnabled() ? `<button class="btn danger" type="button" id="sync-off">Desligar backup automático</button>` : ''}
       <button class="btn secondary" type="button" data-close>Cancelar</button>
@@ -902,24 +902,47 @@ function openSyncForm() {
     const btn = e.target.querySelector('button[type=submit]');
     btn.disabled = true; btn.textContent = 'Conectando...';
     const prev = { ...sync };
-    sync.owner = $('#s-owner').value.trim().replace(/^@/, '');
-    sync.repo = $('#s-repo').value.trim();
-    sync.token = $('#s-token').value.trim();
+    // o teclado do iPhone às vezes troca letras (ex.: "finanças"): normaliza
+    const clean = (v) => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, '').replace(/^@/, '').replace(/^https?:\/\/github\.com\//i, '');
+    sync.owner = clean($('#s-owner').value).split('/')[0].toLowerCase();
+    sync.repo = clean($('#s-repo').value).split('/').pop().toLowerCase();
+    sync.token = $('#s-token').value.replace(/\s+/g, '');
+    const errBox = $('#sync-error');
+    errBox.hidden = true;
     try {
-      const res = await gh(`/repos/${encodeURIComponent(sync.owner)}/${encodeURIComponent(sync.repo)}`);
-      if (res.status === 401) throw new Error('Chave inválida ou expirada.');
-      if (!res.ok) throw new Error('Repositório não encontrado ou a chave não tem acesso a ele.');
+      let res;
+      try {
+        res = await gh(`/repos/${encodeURIComponent(sync.owner)}/${encodeURIComponent(sync.repo)}`);
+      } catch (netErr) {
+        throw new Error('Não consegui falar com o GitHub. Confira a internet e tente de novo. (' + netErr.message + ')');
+      }
+      if (res.status === 401) throw new Error('A chave foi recusada pelo GitHub (inválida ou expirada). Gere uma nova e cole de novo. (erro 401)');
+      if (res.status === 404 || res.status === 403) throw new Error(`O GitHub não mostrou o repositório "${sync.owner}/${sync.repo}" para esta chave. Confira o nome e se, ao criar a chave, você marcou "Only select repositories" com financas-dados. (erro ${res.status})`);
+      if (!res.ok) throw new Error('O GitHub respondeu com erro ' + res.status + '.');
       const repo = await res.json();
       if (!repo.private && !confirm('Atenção: este repositório é PÚBLICO e qualquer pessoa poderia ver seus dados. Continuar mesmo assim?')) {
         throw new Error('Use um repositório privado.');
+      }
+      // testa escrita antes de confirmar
+      const remote = await fetchRemote().catch((e2) => { throw new Error('A chave lê o repositório mas não consegue abrir os dados. (' + e2.message + ')'); });
+      if (!remote || (state.updatedAt || '') >= (remote.data.updatedAt || '')) {
+        try { await pushRemote(remote && remote.sha); }
+        catch (e3) {
+          throw new Error(e3.status === 403
+            ? 'A chave só tem permissão de leitura. Edite a chave no GitHub e em Permissions coloque Contents como "Read and write". (erro 403)'
+            : 'Não consegui salvar no repositório. (' + e3.message + ')');
+        }
+        if (!state.updatedAt) { state.updatedAt = new Date().toISOString(); localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
       }
       saveSync();
       closeSheet();
       await syncNow();
       render();
+      toast('Backup conectado!');
     } catch (err) {
       sync = prev;
-      toast(err.message);
+      errBox.textContent = err.message;
+      errBox.hidden = false;
       btn.disabled = false; btn.textContent = 'Conectar e fazer backup';
     }
   });
