@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f766e">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Finanças">
+  <meta name="description" content="Controle financeiro pessoal: gastos, receitas e investimentos, direto no celular.">
+  <title>Minhas Finanças</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1 id="page-title">Visão geral</h1>
+    <div class="month-nav" id="month-nav">
+      <button class="icon-btn" id="prev-month" aria-label="Mês anterior">‹</button>
+      <span id="month-label"></span>
+      <button class="icon-btn" id="next-month" aria-label="Próximo mês">›</button>
+    </div>
+  </header>
+
+  <main id="view"></main>
+
+  <button class="fab" id="fab" aria-label="Novo lançamento">+</button>
+
+  <nav class="tabbar" aria-label="Navegação principal">
+    <button data-tab="home" class="active"><span class="ti">◎</span><span>Início</span></button>
+    <button data-tab="transactions"><span class="ti">☰</span><span>Lançamentos</span></button>
+    <button data-tab="investments"><span class="ti">▲</span><span>Investimentos</span></button>
+    <button data-tab="settings"><span class="ti">⚙</span><span>Ajustes</span></button>
+  </nav>
+
+  <div class="sheet-backdrop" id="sheet-backdrop" hidden></div>
+  <section class="sheet" id="sheet" hidden role="dialog" aria-modal="true"></section>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
