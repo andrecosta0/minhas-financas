@@ -2,7 +2,7 @@
 /* Minhas Finanças: controle financeiro pessoal que roda no navegador.
    Todos os dados ficam guardados no próprio aparelho (localStorage). */
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 const STORE_KEY = 'financas.v1';
 
 // ---------- Categorias padrão ----------
@@ -239,13 +239,22 @@ function renderGoalCard() {
     </section>`;
 }
 
+// Dividendos/rendimentos recebidos de um investimento (lançados como receita ligada a ele)
+function dividendsOf(invId, prefix = '') {
+  return state.transactions
+    .filter((t) => t.type === 'income' && t.investmentId === invId && t.date.startsWith(prefix))
+    .reduce((s, t) => s + t.amount, 0);
+}
+
 function investmentTotals() {
-  let balance = 0, invested = 0;
+  let balance = 0, invested = 0, dividends = 0;
   for (const i of state.investments) {
     balance += i.balance || 0;
     invested += i.invested || 0;
+    dividends += dividendsOf(i.id);
   }
-  return { balance, invested, gain: balance - invested };
+  const appreciation = balance - invested;
+  return { balance, invested, appreciation, dividends, gain: appreciation + dividends };
 }
 
 // ---------- Navegação ----------
@@ -325,7 +334,7 @@ function renderHome() {
         ${state.investments.length ? `<span class="${inv.gain >= 0 ? 'pos' : 'neg'}">${inv.gain >= 0 ? '+' : ''}${fmt(inv.gain)}</span>` : ''}
       </div>
       <div class="hint">${state.investments.length
-        ? `${state.investments.length} investimento(s). Rendimento total sobre ${fmt(inv.invested)} aplicados.`
+        ? `${state.investments.length} investimento(s). Rendimento total sobre ${fmt(inv.invested)} aplicados${inv.dividends ? `, sendo ${fmt(inv.dividends)} em dividendos` : ''}.`
         : 'Cadastre seus investimentos na aba <b>Investimentos</b>.'}</div>
     </section>
 
@@ -453,6 +462,7 @@ function renderInvestments() {
         <div><small>Valor aplicado</small><strong>${fmt(inv.invested)}</strong></div>
         <div><small>Rendimento</small><strong>${inv.gain >= 0 ? '+' : ''}${fmt(inv.gain)}</strong></div>
       </div>
+      ${inv.dividends ? `<div class="label" style="margin-top:10px;font-size:13px">Valorização ${inv.appreciation >= 0 ? '+' : ''}${fmt(inv.appreciation)} · Dividendos recebidos +${fmt(inv.dividends)}</div>` : ''}
     </section>
 
     ${typeSlices.length && inv.balance > 0 ? `<section class="card"><h2>Distribuição</h2>${renderDonut(typeSlices, inv.balance)}</section>` : ''}
@@ -462,9 +472,10 @@ function renderInvestments() {
     <section class="card">
       <h2>Meus investimentos</h2>
       ${list.length ? `<ul class="list">${list.map((i) => {
-        const gain = (i.balance || 0) - (i.invested || 0);
+        const divs = dividendsOf(i.id);
+        const gain = (i.balance || 0) - (i.invested || 0) + divs;
         const pct = i.invested ? (gain / i.invested * 100) : 0;
-        const last = i.updatedAt ? `atualizado ${shortDate(i.updatedAt)}` : '';
+        const last = divs ? `${fmt(divs)} em dividendos` : (i.updatedAt ? `atualizado ${shortDate(i.updatedAt)}` : '');
         return `
           <li class="item clickable" data-inv="${esc(i.id)}">
             <div class="avatar">📈</div>
@@ -586,6 +597,17 @@ function openTxForm(existing, presetType) {
             ${cats.map((c) => `<button type="button" class="cat-btn ${c.id === category ? 'active' : ''}" data-cat="${esc(c.id)}"><span class="e">${c.emoji}</span>${esc(c.name)}</button>`).join('')}
           </div>
         </div>
+        ${type === 'income' ? `
+        <div class="field" id="div-field" ${category === 'rendimentos' ? '' : 'hidden'}>
+          <label for="f-inv">De qual investimento?</label>
+          ${state.investments.length ? `
+          <select id="f-inv">
+            <option value="">Nenhum / não sei</option>
+            ${[...state.investments].sort((a, b) => a.name.localeCompare(b.name)).map((i) => `<option value="${esc(i.id)}" ${i.id === t.investmentId ? 'selected' : ''}>${esc(i.name)}</option>`).join('')}
+          </select>
+          <div class="hint" style="margin-top:6px">Soma no <b>rendimento</b> desse investimento. O valor aplicado só muda se você registrar um aporte.</div>`
+          : `<div class="hint">Cadastre seus investimentos na aba <b>Investimentos</b> para ligar o dividendo a eles.</div>`}
+        </div>` : ''}
         <div class="field-row">
           <div class="field">
             <label for="f-date">Data</label>
@@ -616,6 +638,7 @@ function openTxForm(existing, presetType) {
       t.description = $('#f-desc').value;
       t.date = $('#f-date').value;
       if ($('#f-pay')) t.payment = $('#f-pay').value;
+      t.investmentId = $('#f-inv') && category === 'rendimentos' ? $('#f-inv').value : '';
       t.installments = $('#f-inst') && t.payment === 'Crédito' ? parseInt($('#f-inst').value, 10) : 1;
     };
 
@@ -645,6 +668,7 @@ function openTxForm(existing, presetType) {
     $$('#sheet .cat-btn').forEach((b) => b.addEventListener('click', () => {
       category = b.dataset.cat;
       $$('#sheet .cat-btn').forEach((x) => x.classList.toggle('active', x === b));
+      if ($('#div-field')) $('#div-field').hidden = category !== 'rendimentos';
     }));
     $('#tx-form').addEventListener('submit', (e) => {
       e.preventDefault();
@@ -676,12 +700,14 @@ function openTxForm(existing, presetType) {
         toast(`Compra lançada em ${n} parcelas`);
         return;
       }
+      const linkedInv = type === 'income' && t.investmentId ? state.investments.find((i) => i.id === t.investmentId) : null;
       const record = {
         ...(existing || {}),
         id: existing ? existing.id : uid(),
         type,
         amount,
-        description: (t.description || '').trim(),
+        investmentId: linkedInv ? linkedInv.id : undefined,
+        description: (t.description || '').trim() || (linkedInv ? `Dividendos ${linkedInv.name}` : ''),
         category,
         date: t.date,
         payment: type === 'expense' ? t.payment : undefined,
@@ -755,6 +781,12 @@ function openInvForm(existing) {
       ${existing ? `<button class="btn danger" type="button" id="inv-delete">Excluir investimento</button>` : ''}
       <button class="btn secondary" type="button" data-close>Cancelar</button>
     </form>
+    ${existing && dividendsOf(existing.id) ? `
+      <h3 style="margin-top:18px;font-size:16px">Dividendos recebidos · ${fmt(dividendsOf(existing.id))}</h3>
+      <p class="hint" style="margin:0">Este ano: ${fmt(dividendsOf(existing.id, todayISO().slice(0, 4)))}. Entram no rendimento, não no valor aplicado.</p>
+      <ul class="list">${state.transactions.filter((t) => t.type === 'income' && t.investmentId === existing.id)
+        .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 12)
+        .map((t) => `<li class="item"><div class="main"><div class="sub">${shortDate(t.date)}/${t.date.slice(2, 4)}</div></div><div class="amt pos">+ ${fmt(t.amount)}</div></li>`).join('')}</ul>` : ''}
     ${(i.contributions || []).length ? `
       <h3 style="margin-top:18px;font-size:16px">Aportes</h3>
       <ul class="list">${[...i.contributions].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 12).map((c) => `

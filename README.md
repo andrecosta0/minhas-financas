@@ -5,6 +5,7 @@ App simples de controle financeiro pessoal que roda no navegador do celular e po
 ## O que ele faz
 
 - **Lançamentos:** registre gastos e receitas com valor, onde/descrição, categoria, data e forma de pagamento.
+- **Dividendos por investimento:** ao lançar um dividendo, escolha de qual investimento veio; ele entra no rendimento, não no valor aplicado.
 - **Meta de investimento:** defina quanto das receitas (ex.: 30–35% de salário + dividendos) quer investir; registre os aportes e acompanhe o progresso do mês e do ano.
 - **Compras parceladas:** no crédito, informe o valor total e o número de parcelas; o app lança uma parcela por mês e mostra quanto já está comprometido nos próximos meses.
 - **Visão geral do mês:** receitas, gastos, saldo, gráfico de para onde foi o dinheiro, média diária e comparação com o mês anterior.
